@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Trader Pro v8 (数据自由版)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;700&family=Inter:wght@400;600&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #000; color: #eee; -webkit-tap-highlight-color: transparent; }
+        .font-mono { font-family: 'Roboto Mono', monospace; }
+        
+        .hide-scroll::-webkit-scrollbar { display: none; }
+        .hide-scroll { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        .text-win { color: #00E676; }
+        .text-loss { color: #FF5252; }
+        
+        .page { display: none; animation: fadeIn 0.3s ease; padding-bottom: 100px; }
+        .page.active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        .tag-btn.selected { border-color: #F59E0B; background-color: rgba(245, 158, 11, 0.2); color: #F59E0B; }
+        .checkbox-wrapper input:checked + div { background-color: #F59E0B; border-color: #F59E0B; }
+        .checkbox-wrapper input:checked + div svg { display: block; }
+
+        /* 日历样式 */
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+        .calendar-day { aspect-ratio: 1; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 10px; color: #666; background: #1a1a1a; }
+        .calendar-day.win { background: rgba(0, 230, 118, 0.15); border: 1px solid rgba(0, 230, 118, 0.3); color: #00E676; }
+        .calendar-day.loss { background: rgba(255, 82, 82, 0.15); border: 1px solid rgba(255, 82, 82, 0.3); color: #FF5252; }
+    </style>
+</head>
+<body>
+
+<div class="max-w-md mx-auto bg-[#121212] min-h-screen relative shadow-2xl overflow-hidden flex flex-col">
+    
+    <!-- 顶部状态栏 -->
+    <div class="flex justify-between px-6 pt-4 pb-2 text-xs text-gray-500 shrink-0">
+        <span id="clock">00:00</span>
+        <span><i class="fas fa-wifi"></i> <i class="fas fa-battery-full"></i></span>
+    </div>
+
+    <!-- ==================== 页面 1: 仪表盘 (Dashboard) ==================== -->
+    <div id="dashboard-page" class="page active px-5 pt-2 hide-scroll flex-1 overflow-y-auto">
+        <div class="flex justify-between items-center mb-6">
+            <div>
+                <p class="text-gray-400 text-xs">当前账户状态</p>
+                <h2 class="text-xl font-bold text-white">交易控制台</h2>
+            </div>
+            <div class="flex gap-2">
+                <!-- 新增：导出按钮 -->
+                <button onclick="exportData()" class="text-xs text-yellow-600 hover:text-yellow-500 border border-yellow-900/30 px-2 py-1 rounded flex items-center gap-1 transition">
+                    <i class="fas fa-file-csv"></i> 导出
+                </button>
+                <button onclick="resetData()" class="text-xs text-gray-600 hover:text-red-500 border border-gray-800 px-2 py-1 rounded transition">
+                    重置
+                </button>
+            </div>
+        </div>
+
+        <!-- 1. 资金曲线 -->
+        <div class="bg-gray-800 rounded-2xl p-4 mb-6 shadow-lg border border-gray-700 relative">
+            <div class="flex justify-between items-start mb-2">
+                <div>
+                    <p class="text-gray-400 text-xs uppercase tracking-wider">净值走势</p>
+                    <h2 id="total-pnl" class="text-2xl font-bold text-white font-mono">$0.00</h2>
+                    
+                    <button onclick="setInitialBalance()" class="text-[10px] text-gray-500 bg-gray-900 px-2 py-1 rounded mt-1 hover:text-yellow-500 flex items-center gap-1 transition">
+                        <i class="fas fa-coins"></i> 本金: <span id="init-balance-display" class="font-mono">--</span> <i class="fas fa-pen text-[8px]"></i>
+                    </button>
+                </div>
+                <!-- 切换开关 -->
+                <div class="flex bg-gray-900 rounded-lg p-1 border border-gray-700">
+                    <button onclick="toggleChartMode('amount')" id="btn-mode-amount" class="px-3 py-1 rounded text-xs font-bold bg-gray-700 text-white transition">$$</button>
+                    <button onclick="toggleChartMode('percent')" id="btn-mode-percent" class="px-3 py-1 rounded text-xs font-bold text-gray-500 hover:text-white transition">%</button>
+                </div>
+            </div>
+            <div class="h-32 w-full">
+                <canvas id="equityChart"></canvas>
+            </div>
+        </div>
+
+        <!-- 2. 持仓区 -->
+        <div id="open-positions-section" class="mb-6 hidden">
+            <h3 class="text-sm font-semibold mb-3 text-yellow-500 flex items-center gap-2">
+                <i class="fas fa-bolt"></i> 持仓中 (Open)
+            </h3>
+            <div id="open-list" class="space-y-3"></div>
+        </div>
+
+        <!-- 3. 历史记录 -->
+        <div>
+            <h3 class="text-sm font-semibold mb-3 text-gray-300 flex justify-between">
+                <span>最近交易</span>
+                <span class="text-xs text-gray-500 font-normal" id="history-count">0 笔</span>
+            </h3>
+            <div id="trade-list" class="space-y-3 pb-24"></div>
+        </div>
+    </div>
+
+    <!-- ==================== 页面 2: 开仓计划 (Pre-Trade) ==================== -->
+    <div id="add-page" class="page px-5 pt-4 bg-[#0a0a0a] flex-1 overflow-y-auto">
+        <div class="flex justify-between items-center mb-6 sticky top-0 bg-[#0a0a0a] z-10 py-2">
+            <button onclick="switchPage('dashboard')" class="text-gray-400 text-sm">取消</button>
+            <h2 class="text-lg font-bold text-white">建立交易计划</h2>
+            <button onclick="checkBeforeSave()" class="text-yellow-500 font-bold text-sm">执行计划</button>
+        </div>
+
+        <div class="space-y-5 pb-20">
+            <!-- 方向 -->
+            <div class="bg-gray-800 p-1 rounded-lg flex">
+                <button id="btn-long" onclick="setDirection('Long')" class="flex-1 py-3 rounded-md bg-green-600 text-white font-bold shadow transition-all">做多 Long</button>
+                <button id="btn-short" onclick="setDirection('Short')" class="flex-1 py-3 rounded-md text-gray-400 font-bold hover:text-white transition-all">做空 Short</button>
+            </div>
+
+            <!-- 品种 -->
+            <div>
+                <label class="text-xs text-gray-500 mb-1 block">交易品种</label>
+                <input type="text" id="input-symbol" placeholder="例如 BTC" class="w-full bg-[#1a1a1a] border border-gray-700 rounded-lg p-4 text-white font-bold uppercase focus:border-yellow-500 outline-none transition">
+            </div>
+
+            <!-- 计划参数 -->
+            <div class="bg-gray-800/30 p-4 rounded-xl border border-gray-800">
+                <h4 class="text-xs text-yellow-500 mb-3 uppercase tracking-wider font-bold">计划参数</h4>
+                <div class="flex gap-3 mb-3">
+                    <div class="flex-1">
+                        <label class="text-xs text-gray-500 mb-1 block">开仓价格</label>
+                        <input type="number" id="input-entry" oninput="calcRR()" placeholder="Entry" class="w-full bg-[#1a1a1a] border border-gray-700 rounded-lg p-3 text-white font-mono outline-none">
+                    </div>
+                    <div class="flex-1">
+                        <label class="text-xs text-gray-500 mb-1 block">数量</label>
+                        <input type="number" id="input-qty" placeholder="Qty" value="1" class="w-full bg-[#1a1a1a] border border-gray-700 rounded-lg p-3 text-white font-mono outline-none">
+                    </div>
+                </div>
+                <div class="flex gap-3 mb-2">
+                    <div class="flex-1">
+                        <label class="text-xs text-gray-500 mb-1 block text-red-400">止损价格 (SL)</label>
+                        <input type="number" id="input-sl" oninput="calcRR()" placeholder="Stop Loss" class="w-full bg-[#1a1a1a] border border-red-900/50 rounded-lg p-3 text-white font-mono outline-none focus:border-red-500">
+                    </div>
+                    <div class="flex-1">
+                        <label class="text-xs text-gray-500 mb-1 block text-green-400">止盈价格 (TP)</label>
+                        <input type="number" id="input-tp" oninput="calcRR()" placeholder="Take Profit" class="w-full bg-[#1a1a1a] border border-green-900/50 rounded-lg p-3 text-white font-mono outline-none focus:border-green-500">
+                    </div>
+                </div>
+                <div id="rr-display" class="hidden mt-2 text-center py-2 bg-gray-800 rounded-lg text-xs">
+                    <span class="text-gray-400">计划盈亏比:</span> 
+                    <span id="rr-value" class="font-bold font-mono text-lg ml-2">--</span>
+                </div>
+            </div>
+
+            <!-- 策略与笔记 -->
+            <div>
+                <label class="text-xs text-gray-500 mb-2 block">开仓理由 (策略)</label>
+                <div class="flex flex-wrap gap-2 mb-3" id="strategy-tags">
+                    <button onclick="toggleTag(this, 'strategy')" class="tag-btn border border-gray-700 text-gray-400 px-3 py-2 rounded-lg text-xs transition">趋势突破</button>
+                    <button onclick="toggleTag(this, 'strategy')" class="tag-btn border border-gray-700 text-gray-400 px-3 py-2 rounded-lg text-xs transition">回调接多</button>
+                    <button onclick="toggleTag(this, 'strategy')" class="tag-btn border border-gray-700 text-gray-400 px-3 py-2 rounded-lg text-xs transition">区间震荡</button>
+                    <button onclick="toggleTag(this, 'strategy')" class="tag-btn border border-gray-700 text-gray-400 px-3 py-2 rounded-lg text-xs transition">背离反转</button>
+                </div>
+                <textarea id="input-notes" placeholder="开仓前思考..." class="w-full bg-[#1a1a1a] border border-gray-700 rounded-lg p-3 text-white text-sm outline-none h-20 focus:border-yellow-500"></textarea>
+            </div>
+            
+            <!-- 开仓图片 -->
+            <div class="flex items-center gap-2">
+                <button onclick="document.getElementById('file-input').click()" class="flex-1 border border-dashed border-gray-700 bg-gray-800 p-3 rounded-lg text-xs text-gray-400 hover:text-white transition flex justify-center items-center gap-2">
+                    <i class="fas fa-camera"></i> <span id="upload-text">上传图表分析</span>
+                </button>
+                <input type="file" id="file-input" accept="image/*" class="hidden" onchange="handleImageUpload(this, 'open')">
+            </div>
+            <div id="image-preview" class="hidden w-full h-32 rounded-lg bg-cover bg-center mt-2"></div>
+        </div>
+    </div>
+
+    <!-- ==================== 页面 3: 洞察与复盘 (Stats) ==================== -->
+    <div id="stats-page" class="page px-5 pt-6 hide-scroll flex-1 overflow-y-auto">
+        <h2 class="text-xl font-bold text-white mb-6">交易复盘</h2>
+        
+        <!-- 1. 盈亏日历 -->
+        <div class="bg-gray-800 rounded-2xl p-5 mb-6 border border-gray-700">
+            <h4 class="text-xs text-gray-400 mb-4 uppercase flex justify-between">
+                <span>每日盈亏 (本月)</span>
+                <span id="calendar-month" class="text-white">--</span>
+            </h4>
+            <div class="calendar-grid text-center text-xs text-gray-600 mb-2">
+                <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
+            </div>
+            <div id="calendar-grid" class="calendar-grid"></div>
+        </div>
+
+        <!-- 2. 核心数据 -->
+        <div class="grid grid-cols-2 gap-4 mb-6">
+            <div class="bg-gray-800 p-4 rounded-xl border border-gray-700 text-center">
+                <p class="text-gray-500 text-xs mb-1">胜率</p>
+                <h3 id="stats-win-rate" class="text-xl font-bold text-white">--</h3>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-xl border border-gray-700 text-center">
+                <p class="text-gray-500 text-xs mb-1">盈亏比 (RR)</p>
+                <h3 id="stats-rr-ratio" class="text-xl font-bold text-white">--</h3>
+            </div>
+        </div>
+
+        <!-- 3. 策略排行 -->
+        <div class="bg-gray-800 rounded-2xl p-5 mb-6 border border-gray-700">
+            <h4 class="text-xs text-gray-400 mb-4 uppercase">策略表现</h4>
+            <div class="h-40"><canvas id="strategyChart"></canvas></div>
+        </div>
+
+        <!-- 4. 完整历史归档 -->
+        <div class="mb-24">
+            <h3 class="text-sm font-semibold mb-3 text-gray-300">完整交易归档</h3>
+            <div id="full-history-list" class="space-y-3"></div>
+        </div>
+    </div>
+
+    <!-- 底部导航 -->
+    <div class="bg-[#121212]/95 backdrop-blur border-t border-gray-800 flex justify-around items-center pb-4 pt-2 z-40 shrink-0">
+        <button onclick="switchPage('dashboard')" class="nav-item active flex flex-col items-center text-gray-500 hover:text-yellow-500 transition w-16">
+            <i class="fas fa-chart-line text-xl mb-1"></i><span class="text-[10px]">控制台</span>
+        </button>
+        <button onclick="switchPage('add')" class="w-14 h-14 bg-yellow-500 rounded-full flex items-center justify-center shadow-lg shadow-yellow-500/20 hover:scale-105 transition -mt-6 border-4 border-[#121212]">
+            <i class="fas fa-plus text-black text-2xl"></i>
+        </button>
+        <button onclick="switchPage('stats')" class="nav-item flex flex-col items-center text-gray-500 hover:text-yellow-500 transition w-16">
+            <i class="fas fa-calendar-alt text-xl mb-1"></i><span class="text-[10px]">复盘</span>
+        </button>
+    </div>
+
+    <!-- 弹窗 1：开仓前检查 -->
+    <div id="checklist-modal" class="fixed inset-0 bg-black/95 z-[60] hidden flex items-center justify-center p-5 backdrop-blur-sm">
+        <div class="bg-gray-900 w-full max-w-sm rounded-2xl p-6 border border-yellow-600/30 relative">
+            <h3 class="text-xl font-bold text-white mb-4 text-center">🛑 灵魂拷问</h3>
+            <div class="space-y-4 mb-6">
+                <label class="checkbox-wrapper flex items-center gap-3 cursor-pointer"><input type="checkbox" class="peer hidden checklist-item"><div class="w-5 h-5 rounded border border-gray-600 flex items-center justify-center peer-checked:bg-yellow-500 transition"><i class="fas fa-check text-black text-xs hidden"></i></div><span class="text-sm text-gray-300">符合策略系统信号</span></label>
+                <label class="checkbox-wrapper flex items-center gap-3 cursor-pointer"><input type="checkbox" class="peer hidden checklist-item"><div class="w-5 h-5 rounded border border-gray-600 flex items-center justify-center peer-checked:bg-yellow-500 transition"><i class="fas fa-check text-black text-xs hidden"></i></div><span class="text-sm text-gray-300">盈亏比合理，接受止损风险</span></label>
+                <label class="checkbox-wrapper flex items-center gap-3 cursor-pointer"><input type="checkbox" class="peer hidden checklist-item"><div class="w-5 h-5 rounded border border-gray-600 flex items-center justify-center peer-checked:bg-yellow-500 transition"><i class="fas fa-check text-black text-xs hidden"></i></div><span class="text-sm text-gray-300">情绪平稳，无报复/上头</span></label>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="document.getElementById('checklist-modal').classList.add('hidden')" class="flex-1 py-3 bg-gray-800 text-gray-400 rounded-lg text-sm">取消</button>
+                <button onclick="confirmOpenTrade()" class="flex-1 py-3 bg-yellow-600 text-white font-bold rounded-lg text-sm hover:bg-yellow-500">确认开仓</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 弹窗 2：平仓结算 -->
+    <div id="close-modal" class="fixed inset-0 bg-black/90 z-[60] hidden flex items-center justify-center p-5 backdrop-blur-sm">
+        <div class="bg-gray-900 w-full max-w-sm rounded-2xl p-6 border border-gray-800 relative">
+            <button onclick="hideCloseModal()" class="absolute top-4 right-4 text-gray-500"><i class="fas fa-times"></i></button>
+            <h3 class="text-lg font-bold text-white mb-1">平仓结算</h3>
+            <p id="close-symbol" class="text-sm text-gray-500 mb-6">--</p>
+            <div class="mb-4">
+                <label class="text-xs text-gray-500 mb-1 block">平仓价格</label>
+                <input type="number" id="close-price" class="w-full bg-[#1a1a1a] border border-gray-700 rounded-lg p-3 text-white font-mono text-lg outline-none focus:border-yellow-500">
+            </div>
+            <div class="mb-6">
+                <label class="text-xs text-gray-500 mb-2 block">平仓情绪</label>
+                <div class="flex flex-wrap gap-2" id="close-mood-tags">
+                    <button onclick="toggleTag(this, 'mood')" class="tag-btn border border-gray-700 text-gray-400 px-3 py-2 rounded-lg text-xs transition">平静/满意</button>
+                    <button onclick="toggleTag(this, 'mood')" class="tag-btn border border-gray-700 text-gray-400 px-3 py-2 rounded-lg text-xs transition">后悔/卖飞</button>
+                    <button onclick="toggleTag(this, 'mood')" class="tag-btn border border-gray-700 text-gray-400 px-3 py-2 rounded-lg text-xs transition">恐慌/乱操作</button>
+                </div>
+            </div>
+            <button onclick="executeClose()" class="w-full py-3 bg-yellow-500 text-black font-bold rounded-lg">归档复盘</button>
+        </div>
+    </div>
+
+    <!-- 弹窗 3：交易详情 (核心功能升级) -->
+    <div id="detail-modal" class="fixed inset-0 bg-black/90 z-[60] hidden flex items-center justify-center p-5 backdrop-blur-sm" onclick="closeDetail()">
+        <div class="bg-gray-900 w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl p-6 border border-gray-800 relative hide-scroll" onclick="event.stopPropagation()">
+            <button onclick="closeDetail()" class="absolute top-4 right-4 text-gray-500 hover:text-white"><i class="fas fa-times text-xl"></i></button>
+            <div id="modal-content"></div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    // trade = { id, status:'OPEN'|'CLOSED', symbol, direction, entry, sl, tp, qty, exit, pnl, strategy, mood, date, closeDate, image, notes, review, reviewImage }
+    let trades = JSON.parse(localStorage.getItem('myTradesV7')) || [];
+    let initialBalance = parseFloat(localStorage.getItem('initialBalance')) || 10000;
+    
+    // UI State
+    let currentDirection = 'Long';
+    let selectedStrategy = '';
+    let selectedCloseMood = '';
+    let openImageBase64 = null;
+    let reviewImageBase64 = null; // 新增复盘图片缓存
+    let closingTradeId = null;
+    let equityChart = null;
+    let strategyChart = null;
+    let chartMode = 'amount';
+
+    function init() {
+        updateTime();
+        setInterval(updateTime, 1000);
+        document.getElementById('init-balance-display').innerText = '$' + initialBalance;
+        
+        // 兼容迁移: V6 -> V7 (or V7 to current if structure unchanged)
+        if(trades.length === 0 && localStorage.getItem('myTradesV6')) {
+            trades = JSON.parse(localStorage.getItem('myTradesV6'));
+            localStorage.setItem('myTradesV7', JSON.stringify(trades));
+        }
+        
+        renderDashboard();
+    }
+
+    function updateTime() {
+        const now = new Date();
+        document.getElementById('clock').innerText = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
+    }
+
+    function switchPage(pageId) {
+        document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+        document.getElementById(pageId + '-page').classList.add('active');
+        const navs = document.querySelectorAll('.nav-item');
+        navs.forEach(n => n.classList.remove('text-yellow-500'));
+        if(pageId === 'dashboard') navs[0].classList.add('text-yellow-500');
+        if(pageId === 'stats') {
+            navs[1].classList.add('text-yellow-500');
+            renderStatsPage(); // 确保每次进入都刷新数据
+        }
+    }
+
+    // --- 导出功能 (Export) ---
+    function exportData() {
+        if (trades.length === 0) {
+            alert("暂无数据可导出");
+            return;
+        }
+
+        // CSV Header: 增加 BOM 解决中文乱码
+        let csvContent = "\uFEFF";
+        csvContent += "ID,状态,开仓时间,品种,方向,开仓价,止损,止盈,数量,平仓价,平仓时间,盈亏,策略,情绪,开仓笔记,赛后复盘\n";
+
+        trades.forEach(t => {
+            // 辅助函数：处理包含逗号或引号的文本
+            const clean = (text) => `"${(text || '').replace(/"/g, '""')}"`;
+            
+            const row = [
+                t.id,
+                t.status,
+                clean(t.date),
+                clean(t.symbol),
+                clean(t.direction),
+                t.entry,
+                t.sl,
+                t.tp,
+                t.qty,
+                t.exit || 0,
+                clean(t.closeDate),
+                t.pnl,
+                clean(t.strategy),
+                clean(t.mood),
+                clean(t.notes),
+                clean(t.review)
+            ];
+            csvContent += row.join(",") + "\n";
+        });
+
+        // 创建下载链接
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(blob);
+        const dateStr = new Date().toISOString().slice(0,10);
+        link.setAttribute("href", url);
+        link.setAttribute("download", `trader_pro_backup_${dateStr}.csv`);
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    // --- 开仓 ---
+    function setDirection(dir) {
+        currentDirection = dir;
+        const btnLong = document.getElementById('btn-long');
+        const btnShort = document.getElementById('btn-short');
+        if(dir === 'Long') {
+            btnLong.className = "flex-1 py-3 rounded-md bg-green-600 text-white font-bold shadow transition-all";
+            btnShort.className = "flex-1 py-3 rounded-md text-gray-400 font-bold hover:text-white transition-all";
+        } else {
+            btnLong.className = "flex-1 py-3 rounded-md text-gray-400 font-bold hover:text-white transition-all";
+            btnShort.className = "flex-1 py-3 rounded-md bg-red-600 text-white font-bold shadow transition-all";
+        }
+        calcRR();
+    }
+
+    function calcRR() {
+        const entry = parseFloat(document.getElementById('input-entry').value);
+        const sl = parseFloat(document.getElementById('input-sl').value);
+        const tp = parseFloat(document.getElementById('input-tp').value);
+        const display = document.getElementById('rr-display');
+        const valEl = document.getElementById('rr-value');
+
+        if(entry && sl && tp) {
+            let risk = currentDirection === 'Long' ? entry - sl : sl - entry;
+            let reward = currentDirection === 'Long' ? tp - entry : entry - tp;
+
+            if(risk > 0 && reward > 0) {
+                const rr = reward / risk;
+                valEl.innerText = "1 : " + rr.toFixed(2);
+                valEl.className = `font-bold font-mono text-lg ml-2 ${rr < 1.5 ? 'text-red-500' : 'text-green-500'}`;
+                display.classList.remove('hidden');
+            } else display.classList.add('hidden');
+        } else display.classList.add('hidden');
+    }
+
+    function checkBeforeSave() {
+        const symbol = document.getElementById('input-symbol').value;
+        const entry = document.getElementById('input-entry').value;
+        if(!symbol || !entry) { alert("请填写品种和开仓价"); return; }
+        document.querySelectorAll('.checklist-item').forEach(c => c.checked = false);
+        document.getElementById('checklist-modal').classList.remove('hidden');
+    }
+
+    function confirmOpenTrade() {
+        const checks = document.querySelectorAll('.checklist-item:checked');
+        if(checks.length < 3) { alert("请确认所有风控项"); return; }
+
+        const newTrade = {
+            id: Date.now(),
+            date: new Date().toLocaleString(),
+            status: 'OPEN',
+            symbol: document.getElementById('input-symbol').value.toUpperCase(),
+            direction: currentDirection,
+            entry: parseFloat(document.getElementById('input-entry').value),
+            sl: parseFloat(document.getElementById('input-sl').value) || 0,
+            tp: parseFloat(document.getElementById('input-tp').value) || 0,
+            qty: parseFloat(document.getElementById('input-qty').value) || 1,
+            exit: 0, pnl: 0,
+            strategy: selectedStrategy || '未分类',
+            mood: '',
+            notes: document.getElementById('input-notes').value || '',
+            review: '',
+            image: openImageBase64,
+            reviewImage: null
+        };
+
+        trades.unshift(newTrade);
+        localStorage.setItem('myTradesV7', JSON.stringify(trades));
+        document.getElementById('checklist-modal').classList.add('hidden');
+        resetForm();
+        switchPage('dashboard');
+        renderDashboard();
+    }
+
+    // --- 平仓 ---
+    function openCloseModal(id) {
+        closingTradeId = id;
+        const t = trades.find(tr => tr.id === id);
+        document.getElementById('close-symbol').innerText = `${t.symbol} (${t.direction})`;
+        document.getElementById('close-price').value = '';
+        selectedCloseMood = '';
+        document.querySelectorAll('#close-mood-tags .tag-btn').forEach(b => b.classList.remove('selected'));
+        document.getElementById('close-modal').classList.remove('hidden');
+    }
+
+    function hideCloseModal() {
+        document.getElementById('close-modal').classList.add('hidden');
+        closingTradeId = null;
+    }
+
+    function executeClose() {
+        const exit = parseFloat(document.getElementById('close-price').value);
+        if(!exit) { alert("请输入平仓价"); return; }
+        
+        const idx = trades.findIndex(t => t.id === closingTradeId);
+        if(idx === -1) return;
+        
+        const t = trades[idx];
+        let pnl = t.direction === 'Long' ? (exit - t.entry) * t.qty : (t.entry - exit) * t.qty;
+        
+        trades[idx] = { 
+            ...t, 
+            status: 'CLOSED', 
+            exit: exit, 
+            pnl: pnl, 
+            mood: selectedCloseMood || '未记录',
+            closeDate: new Date().toLocaleString(),
+            timestamp: Date.now()
+        };
+
+        localStorage.setItem('myTradesV7', JSON.stringify(trades));
+        hideCloseModal();
+        renderDashboard();
+    }
+
+    // --- 详情与复盘 (核心修复区) ---
+    function showDetail(id) { 
+        const index = trades.findIndex(t => t.id === id);
+        if(index === -1) return;
+        const t = trades[index];
+        
+        const modal = document.getElementById('detail-modal');
+        const content = document.getElementById('modal-content');
+        const pnlClass = t.pnl >= 0 ? 'text-win' : 'text-loss';
+        
+        reviewImageBase64 = null; // 重置复盘图片缓存
+
+        content.innerHTML = `
+            <div class="text-center mb-6">
+                <h3 class="text-xl font-bold text-white">${t.symbol} <span class="text-sm bg-gray-700 px-2 py-0.5 rounded ml-2">${t.direction}</span></h3>
+                <p class="font-mono text-3xl font-bold ${pnlClass} mt-2">${t.pnl >= 0 && t.status==='CLOSED' ? '+' : ''}${t.status==='CLOSED' ? t.pnl.toFixed(2) : '持仓中'}</p>
+                <p class="text-xs text-gray-500 mt-1">${t.status === 'CLOSED' ? '已平仓' : '持仓中'}</p>
+            </div>
+            
+            <div class="space-y-3 text-sm text-gray-400 mb-6 border-y border-gray-800 py-4">
+                <div class="flex justify-between"><span>开仓价:</span> <span class="text-white font-mono">${t.entry}</span></div>
+                ${t.status === 'CLOSED' ? `<div class="flex justify-between"><span>平仓价:</span> <span class="text-white font-mono">${t.exit}</span></div>` : ''}
+                <div class="flex justify-between"><span>止损/止盈:</span> <span class="text-white font-mono">${t.sl} / ${t.tp}</span></div>
+                <div class="flex justify-between"><span>数量:</span> <span class="text-white font-mono">${t.qty}</span></div>
+                <div class="flex justify-between"><span>策略:</span> <span class="text-yellow-500">${t.strategy}</span></div>
+                <div class="flex justify-between"><span>情绪:</span> <span>${t.mood || '-'}</span></div>
+                <div class="flex justify-between"><span>开仓时间:</span> <span class="text-[10px] pt-1">${t.date}</span></div>
+            </div>
+
+            <div class="mb-4">
+                <p class="text-xs text-gray-500 mb-2 font-bold uppercase">🧠 开仓逻辑 (PLAN)</p>
+                <div class="bg-gray-800 p-4 rounded-xl text-white text-sm leading-relaxed border border-gray-700 min-h-[40px]">
+                    ${t.notes || '<span class="text-gray-600 italic">无记录</span>'}
+                </div>
+                ${t.image ? `<img src="${t.image}" class="w-full mt-2 rounded-lg border border-gray-700 cursor-zoom-in" onclick="window.open(this.src)">` : ''}
+            </div>
+
+            <div class="mb-6">
+                <div class="flex justify-between items-center mb-2">
+                    <p class="text-xs text-yellow-500 font-bold uppercase">📝 赛后复盘 (REVIEW)</p>
+                    ${t.status === 'CLOSED' ? `<button onclick="editReview(${t.id})" class="text-[10px] bg-yellow-600/20 text-yellow-500 px-2 py-1 rounded hover:bg-yellow-600 hover:text-white transition">✏️ 写复盘</button>` : ''}
+                </div>
+                
+                <div class="bg-gray-800/50 p-4 rounded-xl text-white text-sm leading-relaxed border border-yellow-900/30 min-h-[40px]">
+                    ${t.review ? t.review : '<span class="text-gray-600 italic">平仓后写复盘总结...</span>'}
+                    ${t.reviewImage ? `<img src="${t.reviewImage}" class="w-full mt-2 rounded-lg border border-gray-600">` : ''}
+                </div>
+
+                <!-- 复盘编辑框 -->
+                <div id="review-edit-box" class="hidden mt-2 border-t border-gray-700 pt-2">
+                    <textarea id="review-input" class="w-full bg-black border border-gray-700 rounded-lg p-3 text-sm text-white h-24 mb-2" placeholder="总结失误、情绪、改进点...">${t.review || ''}</textarea>
+                    <div class="flex gap-2 mb-2">
+                        <button onclick="document.getElementById('review-file-input').click()" class="flex-1 bg-gray-800 border border-gray-600 text-gray-300 text-xs py-2 rounded flex items-center justify-center gap-1 hover:bg-gray-700">
+                            <i class="fas fa-image"></i> 添加复盘图
+                        </button>
+                        <input type="file" id="review-file-input" accept="image/*" class="hidden" onchange="handleImageUpload(this, 'review')">
+                    </div>
+                    <div id="review-img-preview" class="hidden w-full h-20 bg-cover bg-center rounded mb-2 border border-gray-700"></div>
+                    <button onclick="saveReview(${t.id})" class="w-full py-2 bg-yellow-600 rounded text-sm font-bold text-white">保存总结</button>
+                </div>
+            </div>
+
+            <button onclick="deleteTrade(${t.id})" class="w-full py-3 mt-4 text-red-500 border border-red-900/30 rounded-lg hover:bg-red-900/20 text-sm transition">删除此记录</button>
+        `;
+        modal.classList.remove('hidden');
+    }
+
+    function editReview(id) {
+        document.getElementById('review-edit-box').classList.remove('hidden');
+    }
+
+    function saveReview(id) {
+        const index = trades.findIndex(t => t.id === id);
+        if(index === -1) return;
+        
+        const val = document.getElementById('review-input').value;
+        trades[index].review = val;
+        if(reviewImageBase64) {
+            trades[index].reviewImage = reviewImageBase64;
+        }
+        localStorage.setItem('myTradesV7', JSON.stringify(trades));
+        showDetail(id); // 刷新
+    }
+
+    function closeDetail() { document.getElementById('detail-modal').classList.add('hidden'); }
+
+    function deleteTrade(id) {
+        if(confirm('确定删除这条记录吗？')) {
+            const index = trades.findIndex(t => t.id === id);
+            if(index !== -1) {
+                trades.splice(index, 1);
+                localStorage.setItem('myTradesV7', JSON.stringify(trades));
+                renderDashboard();
+                if(document.getElementById('stats-page').classList.contains('active')) renderStatsPage();
+                closeDetail();
+            }
+        }
+    }
+
+    // --- 仪表盘渲染 ---
+    function renderDashboard() {
+        const openList = document.getElementById('open-list');
+        const histList = document.getElementById('trade-list');
+        const openSection = document.getElementById('open-positions-section');
+        
+        openList.innerHTML = '';
+        histList.innerHTML = '';
+        
+        let hasOpen = false;
+        let totalPnl = 0;
+        let closedCount = 0;
+
+        trades.forEach((t) => { 
+            if(t.status === 'OPEN') {
+                hasOpen = true;
+                const div = document.createElement('div');
+                div.className = "bg-gray-800 p-4 rounded-xl border-l-4 border-yellow-500 shadow-md";
+                div.innerHTML = `
+                    <div class="flex justify-between items-start mb-2">
+                        <div onclick="showDetail(${t.id})" class="cursor-pointer w-full">
+                            <h4 class="font-bold text-white text-lg">${t.symbol} <span class="text-xs ${t.direction==='Long'?'text-green-500':'text-red-500'} bg-gray-900 px-2 py-0.5 rounded ml-1">${t.direction}</span></h4>
+                            <p class="text-xs text-gray-400 mt-1">开: <span class="text-white font-mono">${t.entry}</span> | 止损: ${t.sl}</p>
+                        </div>
+                        <button onclick="openCloseModal(${t.id})" class="bg-yellow-600 hover:bg-yellow-500 text-white text-xs px-3 py-2 rounded-lg font-bold z-10 whitespace-nowrap ml-2">平仓</button>
+                    </div>
+                `;
+                openList.appendChild(div);
+            } else {
+                closedCount++;
+                totalPnl += t.pnl;
+                const div = document.createElement('div');
+                div.className = "flex justify-between items-center bg-gray-800 p-4 rounded-xl border border-gray-700 cursor-pointer active:bg-gray-700 transition";
+                div.onclick = function() { showDetail(t.id); };
+                div.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-full ${t.direction === 'Long' ? 'bg-green-900/20 text-green-500' : 'bg-red-900/20 text-red-500'} flex items-center justify-center text-xs font-bold">${t.direction === 'Long' ? 'L' : 'S'}</div>
+                        <div>
+                            <h4 class="font-bold text-gray-200 text-sm flex items-center gap-2">
+                                ${t.symbol}
+                                ${t.review ? '<i class="fas fa-check-circle text-green-500 text-[10px]"></i>' : ''}
+                            </h4>
+                            <p class="text-[10px] text-gray-500"><span class="bg-gray-700 px-1 rounded">${t.strategy}</span></p>
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <p class="font-mono font-bold ${t.pnl >= 0 ? 'text-win' : 'text-loss'} text-base">${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}</p>
+                    </div>
+                `;
+                histList.appendChild(div);
+            }
+        });
+
+        openSection.classList.toggle('hidden', !hasOpen);
+        document.getElementById('history-count').innerText = `${closedCount} 笔`;
+        const pnlEl = document.getElementById('total-pnl');
+        pnlEl.innerText = (totalPnl >= 0 ? "+" : "") + "$" + totalPnl.toFixed(2);
+        pnlEl.className = `text-2xl font-bold font-mono ${totalPnl >= 0 ? 'text-win' : 'text-loss'}`;
+
+        renderEquityChart();
+    }
+
+    // --- 资金曲线与本金 ---
+    function setInitialBalance() {
+        setTimeout(() => {
+            const val = prompt("请输入您的初始本金 (用于计算收益率)", initialBalance);
+            if(val && !isNaN(val)) {
+                initialBalance = parseFloat(val);
+                localStorage.setItem('initialBalance', initialBalance);
+                document.getElementById('init-balance-display').innerText = '$' + initialBalance;
+                renderEquityChart();
+            }
+        }, 50);
+    }
+
+    function toggleChartMode(mode) {
+        chartMode = mode;
+        const btnAmt = document.getElementById('btn-mode-amount');
+        const btnPct = document.getElementById('btn-mode-percent');
+        if(mode === 'amount') {
+            btnAmt.className = "px-3 py-1 rounded text-xs font-bold bg-gray-700 text-white transition";
+            btnPct.className = "px-3 py-1 rounded text-xs font-bold text-gray-500 hover:text-white transition";
+        } else {
+            btnAmt.className = "px-3 py-1 rounded text-xs font-bold text-gray-500 hover:text-white transition";
+            btnPct.className = "px-3 py-1 rounded text-xs font-bold bg-gray-700 text-white transition";
+        }
+        renderEquityChart();
+    }
+
+    function renderEquityChart() {
+        const ctx = document.getElementById('equityChart').getContext('2d');
+        const closedTrades = trades.filter(t => t.status === 'CLOSED').sort((a,b) => (a.timestamp || a.id) - (b.timestamp || b.id));
+        let current = 0;
+        const dataPoints = closedTrades.map(t => { 
+            current += t.pnl; 
+            return chartMode === 'percent' ? ((current / initialBalance) * 100).toFixed(2) : current; 
+        });
+        const labels = closedTrades.map((_, i) => i + 1);
+        if(dataPoints.length === 0) { dataPoints.push(0); labels.push(0); }
+        else { dataPoints.unshift(0); labels.unshift(0); }
+
+        if(equityChart) equityChart.destroy();
+        equityChart = new Chart(ctx, {
+            type: 'line',
+            data: { labels, datasets: [{ data: dataPoints, borderColor: '#F59E0B', borderWidth: 2, tension: 0.3, pointRadius: 0, hitRadius: 10, fill: true, backgroundColor: 'rgba(245, 158, 11, 0.1)' }] },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => chartMode === 'percent' ? ctx.raw + '%' : '$' + ctx.raw } } },
+                scales: { x: { display: false }, y: { grid: { color: '#333' }, ticks: { color: '#666', font: { size: 10 }, callback: v => chartMode === 'percent' ? v + '%' : v } } }
+            }
+        });
+    }
+
+    // --- 复盘统计 ---
+    function renderStatsPage() {
+        const closed = trades.filter(t => t.status === 'CLOSED');
+        
+        let wins = closed.filter(t => t.pnl > 0).length;
+        let winRate = closed.length > 0 ? Math.round((wins / closed.length) * 100) : 0;
+        
+        let totalWinAmt = closed.filter(t => t.pnl > 0).reduce((a,b) => a + b.pnl, 0);
+        let totalLossAmt = closed.filter(t => t.pnl <= 0).reduce((a,b) => a + Math.abs(b.pnl), 0);
+        let avgWin = wins > 0 ? totalWinAmt / wins : 0;
+        let avgLoss = (closed.length - wins) > 0 ? totalLossAmt / (closed.length - wins) : 1;
+        if(avgLoss === 0) avgLoss = 1; 
+        let rr = avgWin / avgLoss;
+
+        document.getElementById('stats-win-rate').innerText = winRate + "%"; 
+        document.getElementById('stats-rr-ratio').innerText = "1 : " + rr.toFixed(1); 
+
+        renderCalendar(closed);
+        renderStrategyChart(closed);
+        
+        const fullList = document.getElementById('full-history-list');
+        fullList.innerHTML = '';
+        const sortedClosed = [...closed].sort((a,b) => (b.timestamp || b.id) - (a.timestamp || a.id));
+        sortedClosed.forEach((t) => {
+            const div = document.createElement('div');
+            div.className = "flex justify-between items-center bg-gray-800 p-3 rounded-lg border border-gray-700 cursor-pointer hover:bg-gray-700";
+            div.onclick = function() { showDetail(t.id); };
+            div.innerHTML = `<div class="flex items-center gap-3"><div class="text-[10px] text-gray-500 w-12">${t.closeDate ? t.closeDate.split(' ')[0].slice(5) : ''}</div><div><div class="text-sm font-bold text-gray-300">${t.symbol} <span class="${t.direction==='Long'?'text-green-500':'text-red-500'} text-xs">${t.direction}</span></div></div></div><div class="font-mono font-bold text-sm ${t.pnl>=0?'text-win':'text-loss'}">${t.pnl>=0?'+':''}${t.pnl.toFixed(1)}</div>`;
+            fullList.appendChild(div);
+        });
+    }
+    
+    // --- 辅助函数 ---
+    function renderCalendar(closedTrades) { const grid = document.getElementById('calendar-grid'); grid.innerHTML = ''; const now = new Date(); document.getElementById('calendar-month').innerText = `${now.getMonth() + 1}月`; const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).getDay(); for(let i=0; i<firstDay; i++) { grid.appendChild(document.createElement('div')); } const dailyPnl = {}; closedTrades.forEach(t => { let d = t.closeDate ? new Date(t.closeDate) : new Date(t.id); if(d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) { const day = d.getDate(); if(!dailyPnl[day]) dailyPnl[day] = 0; dailyPnl[day] += t.pnl; } }); for(let i=1; i<=daysInMonth; i++) { const div = document.createElement('div'); div.className = "calendar-day"; div.innerText = i; if(dailyPnl[i] !== undefined) { if(dailyPnl[i] > 0) div.classList.add('win'); else if(dailyPnl[i] < 0) div.classList.add('loss'); const p = document.createElement('span'); p.style.fontSize = "8px"; p.innerText = Math.abs(dailyPnl[i]) >= 1000 ? (dailyPnl[i]/1000).toFixed(1)+'k' : Math.floor(Math.abs(dailyPnl[i])); div.appendChild(p); } grid.appendChild(div); } }
+    
+    function renderStrategyChart(closed) { const data = {}; closed.forEach(t => { if(!data[t.strategy]) data[t.strategy] = 0; data[t.strategy] += t.pnl; }); const ctx = document.getElementById('strategyChart').getContext('2d'); if(strategyChart) strategyChart.destroy(); strategyChart = new Chart(ctx, { type: 'bar', data: { labels: Object.keys(data), datasets: [{ label: '盈亏', data: Object.values(data), backgroundColor: Object.values(data).map(v => v>=0 ? '#00E676' : '#FF5252'), borderRadius: 4 }] }, options: { responsive: true, maintainAspectRatio: false, scales: { x: { display: false }, y: { grid: { color: '#333' } } }, plugins: { legend: { display: false } } } }); }
+    
+    function handleImageUpload(input, type) { 
+        if (input.files && input.files[0]) { 
+            const reader = new FileReader(); 
+            reader.onload = function(e) { 
+                const img = new Image(); 
+                img.src = e.target.result; 
+                img.onload = function() { 
+                    const canvas = document.createElement('canvas'); 
+                    const ctx = canvas.getContext('2d'); 
+                    const maxW = 500; let w = img.width, h = img.height; 
+                    if(w > maxW) { h *= maxW/w; w = maxW; } 
+                    canvas.width = w; canvas.height = h; 
+                    ctx.drawImage(img, 0, 0, w, h); 
+                    const base64 = canvas.toDataURL('image/jpeg', 0.6); 
+                    
+                    if(type === 'open') {
+                        openImageBase64 = base64;
+                        document.getElementById('image-preview').style.backgroundImage = `url(${base64})`; 
+                        document.getElementById('image-preview').classList.remove('hidden'); 
+                        document.getElementById('upload-text').innerText = "图片已就绪";
+                    } else if(type === 'review') {
+                        reviewImageBase64 = base64;
+                        document.getElementById('review-img-preview').style.backgroundImage = `url(${base64})`;
+                        document.getElementById('review-img-preview').classList.remove('hidden');
+                    }
+                } 
+            }; 
+            reader.readAsDataURL(input.files[0]); 
+        } 
+    }
+    
+    function toggleTag(btn, type) { Array.from(btn.parentElement.children).forEach(s => s.classList.remove('selected')); btn.classList.add('selected'); if(type === 'strategy') selectedStrategy = btn.innerText; if(type === 'mood') selectedCloseMood = btn.innerText; }
+    
+    function resetForm() { 
+        document.getElementById('input-symbol').value = ''; 
+        document.getElementById('input-entry').value = ''; 
+        document.getElementById('input-sl').value = ''; 
+        document.getElementById('input-tp').value = ''; 
+        document.getElementById('input-notes').value = ''; 
+        document.getElementById('rr-display').classList.add('hidden'); 
+        document.getElementById('image-preview').classList.add('hidden'); 
+        document.getElementById('upload-text').innerText = "上传图表"; 
+        openImageBase64 = null; 
+        selectedStrategy = ''; 
+        document.querySelectorAll('.tag-btn').forEach(b => b.classList.remove('selected')); 
+    }
+    
+    function resetData() { if(confirm("确定清空所有数据？")) { localStorage.removeItem('myTradesV7'); trades = []; renderDashboard(); } }
+
+    init();
+</script>
+</body>
+</html>
